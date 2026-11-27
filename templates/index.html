@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+  <title>Український Ерудит</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+</head>
+<body>
+  <main class="app-shell">
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark">Е</span><div><b>Український Ерудит</b><small>онлайн-гра для цікавих компаній</small></div></div>
+      <div id="connectionBadge" class="connection">● З’єднання</div>
+    </header>
+
+    <section id="lobby" class="panel lobby">
+      <div class="lobby-hero">
+        <h1>Зберіть найкраще слово</h1>
+        <p>Створіть кімнату з друзями або приєднайтесь за кодом.</p>
+      </div>
+      <div class="lobby-grid">
+        <article class="card">
+          <h2>Створити гру</h2>
+          <label>Ваше ім’я<input id="createName" maxlength="24" value="Гравець"></label>
+          <label>Назва кімнати<input id="roomName" maxlength="30" value="Сімейна гра"></label>
+          <div class="two-col">
+            <label>Гравці<select id="playerCount"><option value="2">Двоє</option><option value="4">Четверо</option></select></label>
+            <label>Режим<select id="timerMode"><option value="0">Без таймера</option><option value="1">З таймером</option></select></label>
+          </div>
+          <label id="timerWrap">Час ходу<select id="timerMinutes"><option value="1">1 хвилина</option><option value="3">3 хвилини</option><option value="5">5 хвилин</option><option value="10">10 хвилин</option><option value="15" selected>15 хвилин</option></select></label>
+          <button class="primary" id="createBtn">Створити кімнату</button>
+        </article>
+        <article class="card">
+          <h2>Приєднатися</h2>
+          <label>Ваше ім’я<input id="joinName" maxlength="24" value="Гравець 2"></label>
+          <label>Код кімнати<input id="roomCode" maxlength="6" placeholder="Наприклад: АБ12С3"></label>
+          <button class="secondary" id="joinBtn">Увійти в кімнату</button>
+        </article>
+      </div>
+    </section>
+
+    <section id="game" class="game-layout hidden">
+      <aside class="left-panel panel">
+        <div class="room-head">
+          <div><small>Кімната</small><strong id="roomCodeView">—</strong></div>
+          <button id="copyInvite" class="icon-btn" title="Скопіювати посилання">⛓</button>
+        </div>
+        <div id="playersList" class="players"></div>
+        <div id="turnIndicator" class="turn-indicator">Очікування</div>
+        <div class="bag-count"><span>Фішки в мішку</span><b id="bagCount">—</b></div>
+        <button id="startBtn" class="primary hidden">Розпочати гру</button>
+      </aside>
+
+      <section class="board-panel">
+        <div id="board" class="board" aria-label="Ігрове поле 15 на 15"></div>
+      </section>
+
+      <aside class="right-panel panel">
+        <h3>Останній хід</h3>
+        <div id="moveDetails" class="move-details"><p>Ще немає ходів.</p></div>
+      </aside>
+
+      <section class="rack-section panel">
+        <div class="rack-title"><span>Ваші фішки</span><small id="rackHint">Перетягніть фішки на поле</small></div>
+        <div id="rack" class="rack"></div>
+        <div class="move-actions">
+          <button id="returnBtn" class="soft">Повернути</button>
+          <button id="exchangeBtn" class="soft">Обміняти</button>
+          <button id="passBtn" class="soft">Пропустити</button>
+          <button id="submitBtn" class="primary">Підтвердити хід</button>
+        </div>
+      </section>
+    </section>
+  </main>
+  <div id="toast" class="toast"></div>
+  <script src="/static/script.js"></script>
+</body>
+</html>
