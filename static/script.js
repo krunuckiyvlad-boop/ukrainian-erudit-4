@@ -1,72 +1,31 @@
 const socket=io();
-let roomCode=null,playerToken=null,playerIndex=null,game=null,selectedRack=[],pending={},dragTile=null;
-const $=s=>document.querySelector(s);
-const boardEl=$('#board'),rackEl=$('#rack');
-
-socket.on('connect',()=>{$('#connectionBadge').textContent='● Онлайн';$('#connectionBadge').style.background='#1f7a51'});
-socket.on('disconnect',()=>{$('#connectionBadge').textContent='● Переєднання';$('#connectionBadge').style.background='#9b5b35'});
-socket.on('room_created',d=>{roomCode=d.code;playerToken=d.token;playerIndex=d.player_index;showGame();history.replaceState(null,'','?room='+roomCode)});
-socket.on('game_state',state=>{game=state;roomCode=state.code;render(state)});
-socket.on('error_message',d=>toast(d.message||'Сталася помилка')); 
-socket.on('connected',()=>{});
-
+let roomCode=null,playerToken=localStorage.getItem('eruditToken'),playerIndex=null,game=null,pending={},dragTile=null,selectedExchange=new Set();
+const $=s=>document.querySelector(s),boardEl=$('#board'),rackEl=$('#rack');
+socket.on('connect',()=>{ $('#connectionBadge').textContent='● Онлайн';$('#connectionBadge').style.background='#1f7a51';const u=new URL(location.href),code=u.searchParams.get('room');if(code&&playerToken)joinRoom(code,$('#joinName').value,playerToken)});
+socket.on('disconnect',()=>{$('#connectionBadge').textContent='● Перепідключення';$('#connectionBadge').style.background='#9b5b35'});
+socket.on('room_created',setPlayer);socket.on('room_joined',setPlayer);
+function setPlayer(d){roomCode=d.code;playerToken=d.token;playerIndex=d.player_index;localStorage.setItem('eruditToken',playerToken);showGame();history.replaceState(null,'','?room='+roomCode)}
+socket.on('game_state',s=>{game=s;roomCode=s.code;render(s)});socket.on('error_message',d=>toast(d.message||'Сталася помилка'));
 $('#timerMode').onchange=e=>$('#timerWrap').style.display=e.target.value==='1'?'block':'none';
 $('#createBtn').onclick=()=>socket.emit('create_room',{name:$('#roomName').value,player_name:$('#createName').value,players:+$('#playerCount').value,timed:$('#timerMode').value==='1',minutes:+$('#timerMinutes').value});
-$('#joinBtn').onclick=()=>joinRoom($('#roomCode').value.toUpper(),$('#joinName').value);
+$('#joinBtn').onclick=()=>joinRoom($('#roomCode').value.toUpperCase(),$('#joinName').value);
 $('#roomCode').onkeydown=e=>{if(e.key==='Enter')joinRoom(e.target.value.toUpperCase(),$('#joinName').value)};
-$('#startBtn').onclick=()=>socket.emit('start_game',{code:roomCode});
-$('#submitBtn').onclick=submitMove;
-$('#passBtn').onclick=()=>socket.emit('pass_move',{code:roomCode});
-$('#returnBtn').onclick=returnPending;
-$('#exchangeBtn').onclick=exchangeTiles;
-$('#copyInvite').onclick=async()=>{const link=location.origin+'/?room='+roomCode;await navigator.clipboard.writeText(link);toast('Посилання скопійовано')};
-
-function joinRoom(code,name){if(!code)return toast('Введіть код кімнати');socket.emit('join_room',{code,name: name||'Гравець',token:playerToken,player_name:name})}
-function showGame(){ $('#lobby').classList.add('hidden');$('#game').classList.remove('hidden') }
-
-function render(state){
-  showGame();$('#roomCodeView').textContent=state.code;$('#bagCount').textContent=state.bag_count;
-  $('#startBtn').classList.toggle('hidden',state.started||state.capacity!==state.players.length||playerIndex!==0);
-  const players=$('#playersList');players.innerHTML='';
-  state.players.forEach((p,i)=>{const el=document.createElement('div');el.className='player'+(state.started&&i===state.turn?' active':'');el.innerHTML=`<div class="player-name"><span class="avatar">${i+1}</span><span>${escapeHtml(p.name)}${p.connected?'':' · офлайн'}</span></div><b>${p.score}</b>`;players.appendChild(el)});
-  if(!state.started)$('#turnIndicator').textContent=`Очікується ${state.capacity-state.players.length} гравців`;
-  else if(state.finished)$('#turnIndicator').textContent='Гру завершено';
-  else $('#turnIndicator').textContent=state.players[state.turn]?.name+' — хід';
-  renderBoard(state.board);renderRack(state.rack);
-  const details=$('#moveDetails');
-  if(state.history.length){const m=state.history[state.history.length-1];details.innerHTML=`<strong>${escapeHtml(m.player)}</strong><br>Бали: <b>+${m.score}</b><br>`+m.words.map(x=>`<div>${escapeHtml(x.word)} — ${x.score}</div>`).join('')}else details.innerHTML='<p>Ще немає ходів.</p>';
-}
-
-function renderBoard(board){
-  boardEl.innerHTML='';
-  for(let r=0;r<15;r++)for(let c=0;c<15;c++){
-    const cell=document.createElement('div');cell.className='cell';cell.dataset.row=r;cell.dataset.col=c;
-    const bonus=getBonus(r,c);if(bonus)cell.classList.add(bonus);
-    if(r===7&&c===7&&board[r][c]===null)cell.classList.add('CENTER');
-    if(board[r][c]){
-      const t=document.createElement('div');t.className='tile placed';t.innerHTML=`${board[r][c].letter}${board[r][c].letter==='*'?'<small>0</small>':''}`;cell.appendChild(t);
-    }
-    cell.ondragover=e=>{e.preventDefault();cell.classList.add('drop-hover')};cell.ondragleave=()=>cell.classList.remove('drop-hover');
-    cell.ondrop=e=>{e.preventChange;placePending(dragTile,r,c,cell)};
-    cell.onclick=()=>{if(pending[`${r},${c}`])returnPendingTile(r,c)};
-    cell.ondblclick=()=>{if(pending[`${r},${c}`])returnPendingTile(r,c)};
-    cell.addEventListener('touchend',e=>{if(window.touchDrag&&window.touchDrag.active)placePending(window.touchDrag.tile,+cell.dataset.row,+cell.dataset.col,cell)});
-    boardEl.appendChild(cell)
-  }
-}
-
-function getBonus(r,c){const DL=[[3,0],[11,0],[6,2],[8,2],[1,5],[5,5],[9,5],[13,5],[2,6],[12,6],[2,8],[12,8],[1,9],[5,9],[9,9],[13,9],[6,12],[8,12],[3,14],[11,14]].some(x=>x[0]==r&&x[1]==c);const TW=[[0,0],[7,0],[14,0],[0,7],[14,7],[0,14],[7,14],[14,14],[7,7]].some(x=>x[0]==r&&x[1]==c);const TL=[[1,1],[13,1],[2,2],[12,2],[3,3],[11,3],[4,4],[10,4],[5,6],[9,6],[5,8],[9,8],[4,10],[10,10],[3,11],[11,11],[2,12],[12,12],[1,13],[13,13]].some(x=>x[0]==r&&x[1]==c);if(TW)return'DW';if(TL)return'TL';if(DL)return'DL';}
-
-function renderRack(rack){rackEl.innerHTML='';rack.forEach((letter,i)=>{const tile=document.createElement('div');tile.className='tile';tile.draggable=true;tile.dataset.letter=letter;tile.innerHTML=`${letter}<small>${tilePoints(letter)}</small>`;tile.ondragstart=()=>dragTile={letter,index:i};tile.onclick=()=>selectRackTile(tile,i,letter);tile.addEventListener('touchstart',e=>{e.preventDefault();window.touchDrag={active:true,tile:{letter,index:i}}},{passive:false});tile.addEventListener('touchmove',e=>{e.preventDefault();const el=document.elementFromPoint(e.touches[0].clientX,e.touches[0].clientY);document.querySelectorAll('.drop-hover').forEach(x=>x.classList.remove('drop-hover'));if(el?.classList.contains('cell'))el.classList.add('drop-hover')},{passive:false});tile.addEventListener('touchend',()=>{setTimeout(()=>window.touchDrag=null,50)});rackEl.appendChild(tile)});
-}
-function tilePoints(l){const pts={А:1,Б:4,В:2,Г:2,Ґ:12,Д:3,Е:1,Є:8,Ж:6,З:2,И:1,І:1,Ї:8,Й:4,К:2,Л:2,М:2,Н:1,О:1,П:2,Р:2,С:2,Т:2,У:2,Ф:12,Х:10,Ц:6,Ч:6,Ш:8,Щ:10,Ь:4,Ю:10,Я:2,'*':0};return pts[l]||0}
-function selectRackTile(tile,i,letter){tile.classList.toggle('selected');selectedRack=tile.classList.contains('selected')?[...selectedRack,i]:selectedRack.filter(x=>x!==i)}
-function placePending(drag,r,c,cell){if(!drag)return;if(!game||game.finished)return;if(game.board[r][c])return;if(pending[`${r},${c}`])return;let letter=drag.letter;if(letter==='*'){letter=prompt('Якою літерою замінити *?','А')?.trim().toUpperCase().slice(0,1);if(!letter)return}pending[`${r},${c}`]={letter,source:drag};const tile=document.createElement('div');tile.className='tile placed';tile.innerHTML=`${letter}<small>${tilePoints(letter)}</small>`;cell.appendChild(tile);const rackTiles=[...rackEl.children];if(rackTiles[drag.index])rackTiles[drag.index].style.visibility='hidden'}
-function returnPendingTile(r,c){const p=pending[`${r},${c}`];if(!p)return;delete pending[`${r},${c}`];const rackTiles=[...rackEl.children];if(rackTiles[p.source.index])rackTiles[p.source.index].style.visibility='visible';renderBoard(game.board)}
-function returnPending(){pending={};renderBoard(game.board);renderRack(game.rack)}
-function submitMove(){const placements=Object.entries(pending).map(([key,p])=>{const [row,col]=key.split(',').map(Number);return{row,col,letter:p.letter}});socket.emit('submit_move',{code:roomCode,placements});pending={}}
-function exchangeTiles(){if(!game)return;const rack=game.rack;if(!rack.length)return toast('Підставка порожня');const letters=prompt('Введіть літери для обміну через пробіл','').toUpperCase().split(/\s+/).filter(Boolean);if(letters.length)socket.emit('exchange_tiles',{code:roomCode,letters})}
-function toast(message){const el=$('#toast');el.textContent=message;el.classList.add('show');clearTimeout(el.t);el.t=setTimeout(()=>el.classList.remove('show'),3000)}
-function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":"&#039;"}[c]))}
-
-const url=new URL(location.href);const invited=url.searchParams.get('room');if(invited){$('#roomCode').value=invited.toUpperCase()}
+function joinRoom(code,name,token=null){if(!code)return toast('Введіть код кімнати');socket.emit('join_room',{code,name,player_name:name,token})}
+$('#startBtn').onclick=()=>socket.emit('start_game',{code:roomCode});$('#submitBtn').onclick=submitMove;$('#passBtn').onclick=()=>socket.emit('pass_move',{code:roomCode});$('#returnBtn').onclick=()=>{pending={};render(game)};$('#exchangeBtn').onclick=exchangeTiles;
+$('#copyInvite').onclick=async()=>{try{await navigator.clipboard.writeText(location.origin+'/?room='+roomCode);toast('Посилання скопійовано')}catch{toast('Код кімнати: '+roomCode)}};
+function showGame(){$('#lobby').classList.add('hidden');$('#game').classList.remove('hidden')}
+function render(s){showGame();$('#roomCodeView').textContent=s.code;$('#bagCount').textContent=s.bag_count;$('#startBtn').classList.toggle('hidden',s.started||s.capacity!==s.players.length||playerIndex!==0);$('#startBtn').disabled=!s.dictionary_ready;$('#startBtn').title=s.dictionary_ready?'':'Спочатку підготуйте словник ВЕСУМ';
+ const pl=$('#playersList');pl.innerHTML='';s.players.forEach((p,i)=>{const e=document.createElement('div');e.className='player'+(s.started&&i===s.turn?' active':'');e.innerHTML=`<div class="player-name"><span class="avatar">${i+1}</span><span>${esc(p.name)}${p.connected?'':' · офлайн'}</span></div><b>${p.score}</b>`;pl.append(e)});
+ $('#turnIndicator').textContent=!s.started?`Очікується ${s.capacity-s.players.length} гравців`:s.finished?'Гру завершено':`${s.players[s.turn]?.name} — хід${s.seconds_left!==null?' · '+s.seconds_left+' с':''}`;
+ renderBoard(s.board);renderRack(s.rack);const d=$('#moveDetails');if(s.history.length){const m=s.history[s.history.length-1];d.innerHTML=`<strong>${esc(m.player)}</strong><br>Бали: <b>+${m.score}</b><br>`+m.words.map(x=>`<div>${esc(x.word)} — ${x.score}</div>`).join('')}else d.innerHTML=s.dictionary_ready?'<p>Ще немає ходів.</p>':'<p class="warning">Словник ВЕСУМ не підготовлений на сервері.</p>';
+ const own=playerIndex===s.turn&&s.started&&!s.finished;$('#submitBtn').disabled=!own;$('#passBtn').disabled=!own;$('#exchangeBtn').disabled=!own;$('#rackHint').textContent=own?'Перетягніть або торкніться фішки, потім клітинки':'Очікуйте свого ходу'}
+function bonus(r,c){const x=([[0,0],[0,7],[0,14],[7,0],[7,14],[14,0],[14,7],[14,14]].some(a=>a[0]===r&&a[1]===c)?'TW':null)||([[1,1],[2,2],[3,3],[4,4],[7,7],[10,10],[11,11],[12,12],[13,13],[1,13],[2,12],[3,11],[4,10],[10,4],[11,3],[12,2],[13,1]].some(a=>a[0]===r&&a[1]===c)?'DW':null)||([[0,3],[0,11],[2,6],[2,8],[3,7],[6,2],[6,6],[6,8],[6,12],[7,3],[7,11],[8,2],[8,6],[8,8],[8,12],[11,7],[12,6],[12,8],[14,3],[14,11]].some(a=>a[0]===r&&a[1]===c)?'DL':null)||([[1,5],[1,9],[5,1],[5,5],[5,9],[5,13],[9,1],[9,5],[9,9],[9,13],[13,5],[13,9]].some(a=>a[0]===r&&a[1]===c)?'TL':null);return x}
+function renderBoard(board){boardEl.innerHTML='';for(let r=0;r<15;r++)for(let c=0;c<15;c++){const e=document.createElement('div');e.className='cell';e.dataset.row=r;e.dataset.col=c;const b=bonus(r,c);if(b)e.classList.add(b);if(r===7&&c===7&&!board[r][c])e.classList.add('CENTER');if(board[r][c]){const t=document.createElement('div');t.className='tile placed';t.textContent=board[r][c].letter;if(board[r][c].blank)t.classList.add('blank');e.append(t)}if(pending[`${r},${c}`]){const p=pending[`${r},${c}`],t=document.createElement('div');t.className='tile placed pending';t.textContent=p.letter;e.append(t);e.ondblclick=()=>removePending(r,c)}e.ondragover=x=>{x.preventDefault();e.classList.add('drop-hover')};e.ondragleave=()=>e.classList.remove('drop-hover');e.ondrop=x=>{x.preventDefault();e.classList.remove('drop-hover');place(dragTile,r,c)};e.onclick=()=>{if(window.touchTile){place(window.touchTile,r,c);window.touchTile=null}};e.addEventListener('touchend',()=>{if(window.touchTile){place(window.touchTile,r,c);window.touchTile=null}});boardEl.append(e)}}
+function renderRack(rack){rackEl.innerHTML='';rack.forEach((l,i)=>{const t=document.createElement('div');t.className='tile'+(selectedExchange.has(i)?' selected':'');t.draggable=true;t.dataset.index=i;t.innerHTML=`${l}<small>${points(l)}</small>`;t.ondragstart=()=>dragTile={letter:l,index:i};t.onclick=()=>{if(game&&game.started&&game.turn===playerIndex){if(selectedExchange.size){selectedExchange.has(i)?selectedExchange.delete(i):selectedExchange.add(i);renderRack(rack);return}window.touchTile={letter:l,index:i}}};t.ondblclick=()=>{if(selectedExchange.size){selectedExchange.delete(i);renderRack(rack)}};t.addEventListener('touchstart',()=>{window.touchTile={letter:l,index:i}},{passive:true});rackEl.append(t)})}
+function points(l){const p={А:1,Б:4,В:2,Г:2,Ґ:10,Д:2,Е:1,Є:8,Ж:6,З:3,И:1,І:1,Ї:8,Й:5,К:2,Л:2,М:2,Н:1,О:1,П:2,Р:2,С:2,Т:1,У:2,Ф:8,Х:5,Ц:5,Ч:5,Ш:8,Щ:10,Ь:3,Ю:8,Я:3,'*':0};return p[l]||0}
+function place(src,r,c){if(!src||!game||!game.started||game.turn!==playerIndex||game.board[r][c]||pending[`${r},${c}`])return;let letter=src.letter,blank=letter==='*';if(blank){letter=prompt('Якою літерою замінити порожню фішку?','А')?.trim().toUpperCase().slice(0,1);if(!letter||!/[А-ЩЬЮЯІЇЄҐ]/.test(letter))return toast('Введіть одну українську літеру')}pending[`${r},${c}`]={letter,blank,source:src};renderBoard(game.board);const rack=[...rackEl.children][src.index];if(rack)rack.style.visibility='hidden'}
+function removePending(r,c){delete pending[`${r},${c}`];render(game)}
+function submitMove(){if(!game)return;const placements=Object.entries(pending).map(([k,p])=>{const [row,col]=k.split(',').map(Number);return{row,col,letter:p.letter,blank:p.blank}});if(!placements.length)return toast('Викладіть фішки на поле');socket.emit('submit_move',{code:roomCode,placements})}
+function exchangeTiles(){if(!game)return;let letters=[...selectedExchange].map(i=>game.rack[i]);if(!letters.length){const raw=prompt('Введіть фішки для обміну, через пробіл (наприклад: А О *):','');if(!raw)return;letters=raw.trim().toUpperCase().split(/\s+/)}selectedExchange.clear();socket.emit('exchange_tiles',{code:roomCode,letters})}
+function toast(m){const e=$('#toast');e.textContent=m;e.classList.add('show');clearTimeout(e.timer);e.timer=setTimeout(()=>e.classList.remove('show'),3500)}function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]))}
+const invite=new URL(location.href).searchParams.get('room');if(invite)$('#roomCode').value=invite.toUpperCase();
